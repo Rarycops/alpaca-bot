@@ -1,0 +1,26 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+# Your app binary name
+alpaca-bot
+
+# Env secrets (CRITICAL)
+.env
+
+# Test coverage
+*.out
+
+# Tooling
+vendor/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
