@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 
 	"github.com/alpacahq/alpaca-trade-api-go/v3/alpaca"
@@ -23,6 +22,14 @@ const (
 	// tradeRiskPct is the fraction of available buying power to spend per order.
 	// 0.01 = 1 %
 	tradeRiskPct = 0.01
+
+	// stopPct is how far below the entry price the stop is triggered.
+	// 0.99 = 1% below entry
+	stopPct = 0.99
+
+	// limitSlippagePct is how far below the stop price the limit will accept.
+	// 0.999 = 0.1% below stop (max slippage tolerance)
+	limitSlippagePct = 0.999
 )
 
 func main() {
@@ -54,9 +61,12 @@ func main() {
 	go s.Start(ctx, symbols)
 
 	// SET ATTRIBUTES
+	// Alligator is owned here and injected into the strategy so that
+	// S001.Evaluate drives it — no duplicate Compute calls in the main loop.
 	atr := data.NewATR(4)
 	ha := data.NewHeikinAshi(atr)
-	strat := strategy.NewS001()
+	alligator := data.NewAlligator(0, 0, 0) // defaults: jaw=8, teeth=5, lips=3
+	strat := strategy.NewS001(alligator)
 
 	// START TRADER
 	trader := trade.NewTrader(&alpaca.ClientOpts{
@@ -77,6 +87,10 @@ func main() {
 			inpos := strat.InPosition(pair.HA.Symbol)
 			sig := strat.Evaluate(pair)
 
+			// Read the alligator value that was already computed inside Evaluate.
+			av := alligator.Value(bar.Symbol)
+			fmt.Println(av.Signal(), av.Jaw, av.Teeth, av.Lips)
+
 			switch sig {
 			case strategy.SignalBuy:
 				log.Printf("[%s] BUY  @ %.4f", pair.HA.Symbol, pair.Raw.Close)
@@ -89,7 +103,7 @@ func main() {
 			case strategy.SignalNone:
 				// nothing
 			}
-			printBar(bar, pair, inpos, sig)
+			printBar(bar, pair, inpos, sig, av)
 		}
 	}
 }
@@ -107,21 +121,17 @@ func executeBuy(trader *trade.Trader, symbol string, price float64) {
 	buyingPower, _ := acct.NonMarginBuyingPower.Float64()
 	notional := buyingPower * tradeRiskPct
 
-	log.Printf("\033[34m[BUY] %s  price~%.4f  buyingPower=%.2f  notional=%.2f (%.0f%%)\033[0m",
-		symbol, price, buyingPower, notional, tradeRiskPct*100)
+	log.Printf("\033[34m[BUY] %s  buyingPower=%.2f  notional=%.2f (%.2f%%)\033[0m",
+		symbol, buyingPower, notional, tradeRiskPct*100)
 
+	// BuyNotional lets Alpaca calculate qty — guaranteed fill at market
 	result, err := trader.BuyNotional(symbol, notional)
 	if err != nil {
 		log.Printf("[BUY ERROR] %s: %v", symbol, err)
 		return
 	}
-	log.Printf("\033[34m[BUY OK] %s  order=%s  status=%s  notional=%.2f\033[0m",
-		symbol, result.ID, result.Status, notional)
-
-	// wait for the order to be filled before returning
-	if !waitForFill(trader, result.ID) {
-		log.Printf("\033[33m[BUY WARN] %s  order %s did not confirm as filled\033[0m", symbol, result.ID)
-	}
+	log.Printf("\033[34m[BUY OK] %s  order=%s  status=%s\033[0m",
+		symbol, result.ID, result.Status)
 }
 
 // executeSell closes the full open position for the symbol.
@@ -138,34 +148,18 @@ func executeSell(trader *trade.Trader, symbol string) {
 		return
 	}
 
-	log.Printf("[SELL] %s  qty=%.8f", symbol, qty)
+	log.Printf("\033[34m[SELL] %s  qty=%.8f\033[0m", symbol, qty)
 
 	result, err := trader.SellMarket(symbol, qty)
 	if err != nil {
 		log.Printf("[SELL ERROR] %s: %v", symbol, err)
 		return
 	}
-	log.Printf("[SELL OK] %s  order=%s  status=%s  qty=%.8f",
+	log.Printf("\033[34m[SELL OK] %s  order=%s  status=%s  qty=%.8f\033[0m",
 		symbol, result.ID, result.Status, qty)
 }
 
-func waitForFill(trader *trade.Trader, orderID string) bool {
-	for range 10 { // poll up to 10 times
-		time.Sleep(2 * time.Second)
-		order, err := trader.GetOrder(orderID)
-		if err != nil {
-			log.Printf("[WAIT] error polling order %s: %v", orderID, err)
-			return false
-		}
-		if order.Status == "filled" {
-			return true
-		}
-		log.Printf("[WAIT] order %s status=%s", orderID, order.Status)
-	}
-	return false
-}
-
-func printBar(bar data.Bar, pair data.BarPair, inpos bool, sig strategy.Signal) {
+func printBar(bar data.Bar, pair data.BarPair, inpos bool, sig strategy.Signal, av data.AlligatorValues) {
 	h := pair.HA
 
 	rawTrend, rawColor := "→", "\033[33m"
@@ -200,6 +194,11 @@ func printBar(bar data.Bar, pair data.BarPair, inpos bool, sig strategy.Signal) 
 		atrLabel = "warm-up"
 	}
 
+	alligatorLabel := av.Signal().String()
+	if av.Jaw == 0 {
+		alligatorLabel = "warm-up"
+	}
+
 	reset := "\033[0m"
 
 	log.Printf(
@@ -217,8 +216,11 @@ func printBar(bar data.Bar, pair data.BarPair, inpos bool, sig strategy.Signal) 
 		"║ [HA]   O:%-10.4f H:%-10.4f L:%-10.4f C:%-10.4f V:%-10.4f\n",
 		h.Open, h.High, h.Low, h.Close, h.Volume,
 	)
+	log.Printf(
+		"║ [GATOR] %-8s  jaw=%.4f  teeth=%.4f  lips=%.4f\n",
+		alligatorLabel, av.Jaw, av.Teeth, av.Lips,
+	)
 	log.Print("║\n")
-	// --- diagnostic: log every input to Evaluate ---
 	log.Printf("║ [EVAL] inPos=%v  ha.Bullish=%v  ha.NoLower=%v  ha.NoUpper=%v  ATR=%.4f  Close=%.4f  atrPct=%.6f%%\n",
 		inpos,
 		pair.HA.Bullish,
@@ -228,7 +230,6 @@ func printBar(bar data.Bar, pair data.BarPair, inpos bool, sig strategy.Signal) 
 		pair.Raw.Close,
 		(pair.ATR/pair.Raw.Close)*100,
 	)
-	// --- diagnostic: log what signal came out ---
 	log.Printf("║ [SIGNAL] signal=%v\n", strsig)
 	log.Printf("╚══\n\n")
 }

@@ -71,6 +71,20 @@ func (t *Trader) SellLimit(symbol string, qty, limitPrice float64) (*OrderResult
 	return t.placeLimitOrder(symbol, qty, limitPrice, alpaca.Sell)
 }
 
+// BuyStopLimit places a stop-limit buy order.
+// The order becomes a limit buy at limitPrice once the market reaches stopPrice.
+// Example: buy BTC/USD if price rises to stopPrice, but pay no more than limitPrice.
+func (t *Trader) BuyStopLimit(symbol string, qty, stopPrice, limitPrice float64) (*OrderResult, error) {
+	return t.placeStopLimitOrder(symbol, qty, stopPrice, limitPrice, alpaca.Buy)
+}
+
+// SellStopLimit places a stop-limit sell order.
+// The order becomes a limit sell at limitPrice once the market drops to stopPrice.
+// Example: sell BTC/USD if price falls to stopPrice, but accept no less than limitPrice.
+func (t *Trader) SellStopLimit(symbol string, qty, stopPrice, limitPrice float64) (*OrderResult, error) {
+	return t.placeStopLimitOrder(symbol, qty, stopPrice, limitPrice, alpaca.Sell)
+}
+
 // CancelOrder cancels an open order by its Alpaca order ID.
 func (t *Trader) CancelOrder(orderID string) error {
 	if err := t.client.CancelOrder(orderID); err != nil {
@@ -119,7 +133,7 @@ func (t *Trader) GetAccount() (*alpaca.Account, error) {
 func (t *Trader) placeQtyOrder(symbol string, qty float64, side alpaca.Side, orderType alpaca.OrderType) (*OrderResult, error) {
 	q := decimal.NewFromFloat(qty)
 	req := alpaca.PlaceOrderRequest{
-		Symbol:      symbol,
+		Symbol:      positionSymbol(symbol),
 		Qty:         &q,
 		Side:        side,
 		Type:        orderType,
@@ -136,6 +150,22 @@ func (t *Trader) placeLimitOrder(symbol string, qty, limitPrice float64, side al
 		Qty:         &q,
 		Side:        side,
 		Type:        alpaca.Limit,
+		LimitPrice:  &lp,
+		TimeInForce: alpaca.GTC,
+	}
+	return t.submit(req)
+}
+
+func (t *Trader) placeStopLimitOrder(symbol string, qty, stopPrice, limitPrice float64, side alpaca.Side) (*OrderResult, error) {
+	q := decimal.NewFromFloat(qty)
+	sp := decimal.NewFromFloat(stopPrice)
+	lp := decimal.NewFromFloat(limitPrice)
+	req := alpaca.PlaceOrderRequest{
+		Symbol:      symbol,
+		Qty:         &q,
+		Side:        side,
+		Type:        alpaca.StopLimit,
+		StopPrice:   &sp,
 		LimitPrice:  &lp,
 		TimeInForce: alpaca.GTC,
 	}
