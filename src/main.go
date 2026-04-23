@@ -52,9 +52,18 @@ func main() {
 	// INIT
 	data.Init(strings.ToLowerSpecial(unicode.TurkishCase, mode))
 
-	// SETUP STREAM
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// SETUP SHUTDOWN CONTEXT
+	ctx, signalStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer signalStop()
+
+	// BOOTSTRAP MARKET STORE (multi-timeframe historical data)
+	store := data.NewMarketStore(symbols, location)
+	if err := store.Bootstrap(); err != nil {
+		log.Fatalf("[MARKET STORE] bootstrap failed: %v", err)
+	}
+	log.Printf("[MARKET STORE] bootstrapped %d symbols", len(symbols))
+	storeStop := store.StartRefreshLoop()
+	defer close(storeStop)
 
 	// START DATA STREAM
 	s := data.New(key, secret, location)
@@ -66,7 +75,7 @@ func main() {
 	atr := data.NewATR(4)
 	ha := data.NewHeikinAshi(atr)
 	alligator := data.NewAlligator(0, 0, 0) // defaults: jaw=8, teeth=5, lips=3
-	strat := strategy.NewS001(alligator)
+	strat := strategy.NewS002(alligator)
 
 	// START TRADER
 	trader := trade.NewTrader(&alpaca.ClientOpts{
@@ -89,7 +98,13 @@ func main() {
 
 			// Read the alligator value that was already computed inside Evaluate.
 			av := alligator.Value(bar.Symbol)
-			fmt.Println(av.Signal(), av.Jaw, av.Teeth, av.Lips)
+
+			// Snapshot of the multi-timeframe context for this symbol (available
+			// for strategies or logging; not used by S002 but ready for S003).
+			snap, hasSnap := store.Get(pair.HA.Symbol)
+			if hasSnap {
+				_ = snap // S003 will consume this
+			}
 
 			switch sig {
 			case strategy.SignalBuy:

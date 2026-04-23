@@ -242,7 +242,10 @@ func main() {
 	locFlag := flag.String("loc", "us", "Alpaca crypto location (us or global)")
 	flag.Parse()
 
-	_ = godotenv.Load()
+	// _ = godotenv.Load()
+	if err := godotenv.Load(); err != nil {
+		log.Printf("WARN: No .env file found, using system env")
+	}
 	key := os.Getenv("ALPCA_API_KEY_ID")
 	secret := os.Getenv("ALPCA_API_SECRET_KEY")
 	if key == "" || secret == "" {
