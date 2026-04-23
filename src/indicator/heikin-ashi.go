@@ -1,6 +1,7 @@
-package data
+package indicator
 
 import (
+	"alpaca-bot/src/data"
 	"math"
 	"sync"
 	"time"
@@ -23,13 +24,12 @@ type HABar struct {
 
 // BarPair bundles the raw bar with its HA equivalent and current ATR.
 type BarPair struct {
-	Raw Bar
+	Raw data.Bar
 	HA  HABar
-	ATR float64 // from injected *ATR; 0 during warm-up
+	ATR float64
 }
 
 // HeikinAshi computes HA bars incrementally per symbol.
-// Pass a *ATR (or nil to skip ATR) at construction.
 type HeikinAshi struct {
 	mu     sync.Mutex
 	prevHA map[string]HABar
@@ -37,21 +37,16 @@ type HeikinAshi struct {
 }
 
 func NewHeikinAshi(atr *ATR) *HeikinAshi {
-	return &HeikinAshi{
-		prevHA: make(map[string]HABar),
-		atr:    atr,
-	}
+	return &HeikinAshi{prevHA: make(map[string]HABar), atr: atr}
 }
 
 // Compute converts a raw Bar into a BarPair.
-func (ha *HeikinAshi) Compute(b Bar) BarPair {
+func (ha *HeikinAshi) Compute(b data.Bar) BarPair {
 	ha.mu.Lock()
 	defer ha.mu.Unlock()
 
-	// HA close = average of raw OHLC
 	haClose := (b.Open + b.High + b.Low + b.Close) / 4.0
 
-	// HA open = midpoint of previous HA candle (or current raw midpoint on first bar)
 	var haOpen float64
 	if prev, ok := ha.prevHA[b.Symbol]; ok {
 		haOpen = (prev.Open + prev.Close) / 2.0
@@ -64,8 +59,8 @@ func (ha *HeikinAshi) Compute(b Bar) BarPair {
 
 	bodyLow := math.Min(haOpen, haClose)
 	bodyHigh := math.Max(haOpen, haClose)
-
 	totalRange := haHigh - haLow
+
 	var strength float64
 	if totalRange > 0 {
 		strength = (bodyHigh - bodyLow) / totalRange
@@ -87,7 +82,6 @@ func (ha *HeikinAshi) Compute(b Bar) BarPair {
 	}
 	ha.prevHA[b.Symbol] = bar
 
-	// ATR is computed on raw OHLC — HA prices would distort true range
 	var atrVal float64
 	if ha.atr != nil {
 		atrVal = ha.atr.Compute(b)
@@ -95,3 +89,44 @@ func (ha *HeikinAshi) Compute(b Bar) BarPair {
 
 	return BarPair{Raw: b, HA: bar, ATR: atrVal}
 }
+
+// ComputeHABars converts a slice of raw Bars into HA bars using a fresh
+// stateless HeikinAshi instance. Useful for pre-computing a historical series.
+func ComputeHABars(bars []data.Bar) []HABar {
+	ha := NewHeikinAshi(nil)
+	out := make([]HABar, len(bars))
+	for i, b := range bars {
+		out[i] = ha.Compute(b).HA
+	}
+	return out
+}
+
+// ── Handler interface ───────────────────────────────────────────────────────
+
+type haHandler struct {
+	ha *HeikinAshi
+}
+
+func (h *haHandler) Name() string { return "heikin-ashi" }
+func (h *haHandler) Reset()       { h.ha = NewHeikinAshi(nil) }
+func (h *haHandler) Update(b data.Bar) Output {
+	pair := h.ha.Compute(b)
+	sig := Short
+	if pair.HA.Bullish {
+		sig = Long
+	}
+	return Output{
+		Signal: sig,
+		Values: map[string]float64{
+			"open":     pair.HA.Open,
+			"high":     pair.HA.High,
+			"low":      pair.HA.Low,
+			"close":    pair.HA.Close,
+			"volume":   pair.HA.Volume,
+			"strength": pair.HA.Strength,
+		},
+	}
+}
+
+// heikin-ashi is intentionally NOT registered as an indicator;
+// it is a chart rendering mode, not an overlay.

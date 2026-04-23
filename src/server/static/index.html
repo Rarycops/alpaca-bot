@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlpacaBot</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      background: #131722;
+      color: #d1d4dc;
+      font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, sans-serif;
+      overflow: hidden;
+    }
+
+    /* ── Toolbar ── */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      height: 44px;
+      padding: 0 16px;
+      background: #1e222d;
+      border-bottom: 1px solid #2a2e39;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 10;
+    }
+
+    #symbol-label {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #d1d4dc;
+    }
+
+    /* TF buttons */
+    #tf-group {
+      display: flex;
+      gap: 2px;
+    }
+
+    .tf-btn {
+      background: transparent;
+      border: none;
+      color: #787b86;
+      padding: 4px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      transition: background .12s, color .12s;
+    }
+
+    .tf-btn:hover:not(:disabled) {
+      background: #2a2e39;
+      color: #d1d4dc;
+    }
+
+    .tf-btn.active {
+      background: #2962ff;
+      color: #fff;
+    }
+
+    .tf-btn:disabled {
+      opacity: 0.25;
+      cursor: default;
+    }
+
+    /* OHLCV strip */
+    #ohlcv {
+      margin-left: auto;
+      display: flex;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    .oi {
+      color: #787b86;
+      white-space: nowrap;
+    }
+
+    .up {
+      color: #26a69a;
+    }
+
+    .dn {
+      color: #ef5350;
+    }
+
+    /* HA toggle */
+    .mode-btn {
+      background: transparent;
+      border: 1px solid #2a2e39;
+      color: #787b86;
+      padding: 3px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      transition: background .12s, color .12s, border-color .12s;
+    }
+
+    .mode-btn.active {
+      background: #2962ff;
+      border-color: #2962ff;
+      color: #fff;
+    }
+
+    .mode-btn:hover:not(.active) {
+      background: #2a2e39;
+      color: #d1d4dc;
+      border-color: #434651;
+    }
+
+    /* Indicator panel */
+    #ind-panel {
+      position: absolute;
+      top: 44px;
+      left: 16px;
+      width: 220px;
+      background: #1e222d;
+      border: 1px solid #2a2e39;
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      padding: 12px;
+      z-index: 20;
+      display: none;
+      max-height: calc(100vh - 88px);
+      overflow-y: auto;
+    }
+
+    #ind-panel.open {
+      display: block;
+    }
+
+    .ind-panel-title {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: #787b86;
+      margin-bottom: 8px;
+    }
+
+    .ind-panel-section {
+      margin-bottom: 12px;
+    }
+
+    .ind-add-row {
+      display: flex;
+      gap: 6px;
+    }
+
+    .ind-select {
+      flex: 1;
+      min-width: 0;
+      background: #131722;
+      border: 1px solid #2a2e39;
+      color: #d1d4dc;
+      border-radius: 4px;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+
+    .ind-add-button {
+      background: #2962ff;
+      border: none;
+      color: #fff;
+      padding: 4px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .ind-add-button:hover {
+      background: #1e4fd8;
+    }
+
+    .ind-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 0;
+      border-bottom: 1px solid #2a2e39;
+    }
+
+    .ind-row:last-child {
+      border-bottom: none;
+    }
+
+    .ind-row-name {
+      font-size: 11px;
+      font-weight: 700;
+      color: #d1d4dc;
+      flex: 1;
+    }
+
+    .ind-row-meta {
+      font-size: 10px;
+      color: #787b86;
+    }
+
+    .ind-remove-btn {
+      background: transparent;
+      border: none;
+      color: #787b86;
+      cursor: pointer;
+      font-size: 11px;
+      padding: 2px 4px;
+      border-radius: 3px;
+      line-height: 1;
+    }
+
+    .ind-remove-btn:hover {
+      color: #ef5350;
+    }
+
+    /* Live price indicator */
+    #live-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 12px;
+      border-left: 1px solid #2a2e39;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      background: #26a69a;
+      border-radius: 50%;
+      flex-shrink: 0;
+      animation: blink 1.4s ease-in-out infinite;
+    }
+
+    @keyframes blink {
+
+      0%,
+      100% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: 0.15;
+      }
+    }
+
+    #live-price {
+      font-size: 13px;
+      font-weight: 600;
+      color: #26a69a;
+      min-width: 96px;
+    }
+
+    /* Chart fills the rest */
+    #chart-wrap {
+      position: absolute;
+      top: 44px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+    }
+
+    /* Backtest panel */
+    #bt-panel {
+      position: absolute;
+      top: 44px;
+      right: 16px;
+      width: 240px;
+      background: #1e222d;
+      border: 1px solid #2a2e39;
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      padding: 12px;
+      z-index: 20;
+      display: none;
+      max-height: calc(100vh - 88px);
+      overflow-y: auto;
+    }
+
+    #bt-panel.open {
+      display: block;
+    }
+
+    .bt-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+
+    .bt-label {
+      font-size: 10px;
+      color: #787b86;
+      width: 90px;
+      flex-shrink: 0;
+    }
+
+    .bt-input {
+      flex: 1;
+      background: #131722;
+      border: 1px solid #2a2e39;
+      color: #d1d4dc;
+      border-radius: 4px;
+      padding: 3px 6px;
+      font-size: 11px;
+    }
+
+    #bt-result {
+      margin-top: 10px;
+      font-size: 11px;
+    }
+
+    .bt-stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 10px;
+      margin-bottom: 10px;
+    }
+
+    .bt-stat {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .bt-stat-label {
+      font-size: 9px;
+      color: #787b86;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .bt-stat-value {
+      font-size: 13px;
+      font-weight: 700;
+      color: #d1d4dc;
+    }
+
+    .bt-pos {
+      color: #26a69a !important;
+    }
+
+    .bt-neg {
+      color: #ef5350 !important;
+    }
+
+    .bt-trades-title {
+      font-size: 10px;
+      font-weight: 700;
+      color: #787b86;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin: 8px 0 4px;
+    }
+
+    .bt-trade-row {
+      display: flex;
+      gap: 4px;
+      font-size: 10px;
+      padding: 3px 0;
+      border-bottom: 1px solid #2a2e39;
+    }
+
+    .bt-trade-row:last-child {
+      border-bottom: none;
+    }
+
+    .bt-trade-dir {
+      width: 30px;
+      font-weight: 700;
+    }
+
+    .bt-trade-date {
+      color: #787b86;
+      flex: 1;
+    }
+
+    .bt-trade-pnl {
+      font-weight: 700;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="toolbar">
+    <div id="symbol-label">BTC/USD</div>
+    <div id="tf-group">
+      <button class="tf-btn" data-tf="1Min" disabled>1m</button>
+      <button class="tf-btn" data-tf="5Min" disabled>5m</button>
+      <button class="tf-btn" data-tf="15Min" disabled>15m</button>
+      <button class="tf-btn" data-tf="1Hour" disabled>1H</button>
+      <button class="tf-btn" data-tf="4Hour" disabled>4H</button>
+      <button class="tf-btn" data-tf="1Day" disabled>1D</button>
+      <button class="tf-btn" data-tf="1Week" disabled>1W</button>
+    </div>
+    <div id="ohlcv">
+      <span class="oi" id="io"></span>
+      <span class="oi" id="ih"></span>
+      <span class="oi" id="il"></span>
+      <span class="oi" id="ic"></span>
+      <span class="oi" id="iv"></span>
+      <span class="oi" id="ipct"></span>
+    </div>
+    <div id="mode-group" style="display:flex;gap:4px;">
+      <button class="mode-btn active" data-mode="normal">Candles</button>
+      <button class="mode-btn" data-mode="ha">HA</button>
+    </div>
+    <button id="ind-toggle" class="mode-btn">Indicators</button>
+    <button id="bt-toggle" class="mode-btn">Backtest</button>
+    <div id="live-wrap">
+      <span class="live-dot"></span>
+      <span id="live-price">—</span>
+    </div>
+  </div>
+  <div id="chart-wrap"></div>
+  <div id="ind-panel">
+    <div class="ind-panel-section">
+      <div class="ind-panel-title">Add Indicator</div>
+      <div class="ind-add-row">
+        <select id="ind-name-select" class="ind-select"></select>
+        <button id="ind-add-btn" class="ind-add-button">Add</button>
+      </div>
+    </div>
+    <div class="ind-panel-section">
+      <div class="ind-panel-title">Active</div>
+      <div id="ind-active-list"></div>
+    </div>
+  </div>
+
+  <!-- Backtest panel -->
+  <div id="bt-panel">
+    <div class="ind-panel-title">Backtest</div>
+    <div class="bt-row">
+      <label class="bt-label">Strategy</label>
+      <select id="bt-strategy-select" class="ind-select"></select>
+    </div>
+    <div class="bt-row">
+      <label class="bt-label">Capital ($)</label>
+      <input id="bt-capital" type="number" value="10000" min="100" class="bt-input" />
+    </div>
+    <div class="bt-row">
+      <label class="bt-label">Commission (%)</label>
+      <input id="bt-commission" type="number" value="0.1" min="0" step="0.01" class="bt-input" />
+    </div>
+    <button id="bt-run-btn" class="ind-add-button" style="width:100%;margin-top:8px">Run</button>
+    <div id="bt-result"></div>
+  </div>
+
+  <script>
+    (async () => {
+      const SYMBOL = 'BTC/USD';
+
+      /* ── helpers ──────────────────────────────────────────────── */
+      const $ = id => document.getElementById(id);
+
+      let liveBar = null;
+      let liveHABar = null;    // current in-progress HA bar
+      let lastHABar = null;    // last historical HA bar (prev for live computation)
+      let currentTf = null;
+      let currentMode = 'normal'; // 'normal' | 'ha'
+      const indSeries = {}; // id → [LightweightCharts series]
+      const indMarkers = {}; // id → marker[] (lorentzian buy/sell)
+      let availableInds = [];
+      const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+      const fmtV = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(2) + 'K' : n.toFixed(2);
+
+      /* ── chart init ────────────────────────────────────────────── */
+      const wrap = $('chart-wrap');
+      const chart = LightweightCharts.createChart(wrap, {
+        width: wrap.clientWidth,
+        height: wrap.clientHeight,
+        layout: { background: { type: 'solid', color: '#131722' }, textColor: '#787b86' },
+        grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.06, bottom: 0.22 } },
+        timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false, rightOffset: 8 },
+        handleScale: true,
+        handleScroll: true,
+      });
+
+      const candles = chart.addCandlestickSeries({
+        upColor: '#26a69a', downColor: '#ef5350',
+        borderVisible: false,
+        wickUpColor: '#26a69a', wickDownColor: '#ef5350',
+      });
+
+      const volume = chart.addHistogramSeries({
+        priceFormat: { type: 'volume' },
+        priceScaleId: 'vol',
+      });
+      chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+
+      /* resize */
+      new ResizeObserver(() => chart.applyOptions({ width: wrap.clientWidth, height: wrap.clientHeight })).observe(wrap);
+
+      /* ── crosshair info ─────────────────────────────────────────── */
+      function setInfo(c, v) {
+        const up = c.close >= c.open;
+        const cls = up ? 'up' : 'dn';
+        const pct = ((c.close - c.open) / c.open * 100).toFixed(2);
+        const sign = up ? '+' : '';
+        $('io').innerHTML = `<span class="${cls}">O ${fmt(c.open)}</span>`;
+        $('ih').innerHTML = `<span class="${cls}">H ${fmt(c.high)}</span>`;
+        $('il').innerHTML = `<span class="${cls}">L ${fmt(c.low)}</span>`;
+        $('ic').innerHTML = `<span class="${cls}">C ${fmt(c.close)}</span>`;
+        $('iv').innerHTML = v ? `<span style="color:#787b86">V ${fmtV(v.value)}</span>` : '';
+        $('ipct').innerHTML = `<span class="${cls}">${sign}${pct}%</span>`;
+      }
+      function clearInfo() {
+        ['io', 'ih', 'il', 'ic', 'iv', 'ipct'].forEach(id => $(id).innerHTML = '');
+      }
+      chart.subscribeCrosshairMove(p => {
+        if (!p.time) { clearInfo(); return; }
+        const c = p.seriesData.get(candles);
+        const v = p.seriesData.get(volume);
+        if (c) setInfo(c, v);
+      });
+
+      /* ── load bars ──────────────────────────────────────────────── */
+      async function loadBars(tf, mode) {
+        const endpoint = mode === 'ha' ? '/api/habars' : '/api/bars';
+        const res = await fetch(`${endpoint}?symbol=${encodeURIComponent(SYMBOL)}&tf=${tf}`);
+        if (!res.ok) return;
+        const bars = await res.json();
+        if (!bars || bars.length === 0) return;
+
+        candles.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+        volume.setData(bars.map(b => ({
+          time: b.time, value: b.volume,
+          color: b.close >= b.open ? 'rgba(38,166,154,0.4)' : 'rgba(239,83,80,0.4)',
+        })));
+
+        chart.timeScale().fitContent();
+        currentTf = tf;
+        currentMode = mode;
+        liveBar = null;
+        liveHABar = null;
+        lastHABar = (mode === 'ha' && bars.length > 0) ? bars[bars.length - 1] : null;
+
+        document.querySelectorAll('.tf-btn').forEach(b => b.classList.toggle('active', b.dataset.tf === tf));
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+
+        const last = bars[bars.length - 1];
+        setInfo(last, { value: last.volume });
+        await renderAllIndicators();
+      }
+
+      const switchTf = tf => loadBars(tf, currentMode);
+      const switchMode = mode => loadBars(currentTf, mode);
+
+      /* ── Indicator overlay management ──────────────────────────────── */
+      function clearIndSeries(id) {
+        (indSeries[id] || []).forEach(s => { try { chart.removeSeries(s); } catch (_) { } });
+        delete indSeries[id];
+        delete indMarkers[id];
+      }
+      function rebuildMarkers() {
+        const all = Object.values(indMarkers).flat();
+        all.sort((a, b) => a.time - b.time);
+        try { candles.setMarkers(all); } catch (_) { }
+      }
+      async function renderIndicator(cfg) {
+        clearIndSeries(cfg.id);
+        const r = await fetch(`/api/indicators/results?id=${cfg.id}`);
+        if (!r.ok) return;
+        const results = await r.json();
+        if (!results || results.length === 0) return;
+        const series = [];
+        if (cfg.name === 'lorentzian') {
+          const kernelData = results
+            .filter(row => row.output.values && row.output.values.kernel > 0)
+            .map(row => ({
+              time: row.time,
+              value: row.output.values.kernel,
+              color: row.output.values.kernelBullish === 1 ? '#009988' : '#CC3311',
+            }));
+          if (kernelData.length) {
+            const kLine = chart.addLineSeries({
+              lineWidth: 2,
+              lastValueVisible: false, priceLineVisible: false,
+              crosshairMarkerVisible: true, title: '',
+            });
+            kLine.setData(kernelData);
+            series.push(kLine);
+          }
+          const markers = [];
+          results.forEach(row => {
+            const v = row.output.values || {};
+            if (v.startLong === 1) markers.push({ time: row.time, position: 'belowBar', color: '#26a69a', shape: 'arrowUp', text: 'L', size: 1 });
+            if (v.startShort === 1) markers.push({ time: row.time, position: 'aboveBar', color: '#ef5350', shape: 'arrowDown', text: 'S', size: 1 });
+          });
+          indMarkers[cfg.id] = markers;
+        } else if (cfg.name === 'atr') {
+          const atrData = results
+            .filter(row => row.output.values && row.output.values.atr > 0)
+            .map(row => ({ time: row.time, value: row.output.values.atr }));
+          if (atrData.length) {
+            const scaleId = `atr_${cfg.id}`;
+            const atrLine = chart.addLineSeries({
+              color: '#ff9800', lineWidth: 1, priceScaleId: scaleId,
+              lastValueVisible: true, priceLineVisible: false, title: 'ATR',
+            });
+            chart.priceScale(scaleId).applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+            atrLine.setData(atrData);
+            series.push(atrLine);
+          }
+        } else if (cfg.name === 'adx') {
+          const scaleId = `adx_${cfg.id}`;
+          const opts = { priceScaleId: scaleId, lastValueVisible: true, priceLineVisible: false };
+          const adxLine = chart.addLineSeries({ ...opts, color: '#f48fb1', lineWidth: 2, title: 'ADX' });
+          const dipLine = chart.addLineSeries({ ...opts, color: '#26a69a', lineWidth: 1, title: '+DI' });
+          const dimLine = chart.addLineSeries({ ...opts, color: '#ef5350', lineWidth: 1, title: '-DI' });
+          chart.priceScale(scaleId).applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+          const adxData = results.filter(r => r.output.values && r.output.values.adx > 0)
+            .map(r => ({ time: r.time, value: r.output.values.adx }));
+          const dipData = results.filter(r => r.output.values && r.output.values.diPlus > 0)
+            .map(r => ({ time: r.time, value: r.output.values.diPlus }));
+          const dimData = results.filter(r => r.output.values && r.output.values.diMinus > 0)
+            .map(r => ({ time: r.time, value: r.output.values.diMinus }));
+          if (adxData.length) { adxLine.setData(adxData); series.push(adxLine); }
+          if (dipData.length) { dipLine.setData(dipData); series.push(dipLine); }
+          if (dimData.length) { dimLine.setData(dimData); series.push(dimLine); }
+        }
+        indSeries[cfg.id] = series;
+      }
+      async function renderAllIndicators() {
+        // Clear all existing overlays first (handles TF/mode switches)
+        Object.keys(indSeries).forEach(id => clearIndSeries(id));
+        try { candles.setMarkers([]); } catch (_) { }
+        const r = await fetch('/api/indicators');
+        const list = r.ok ? await r.json() : [];
+        for (const cfg of list) {
+          if (cfg.symbol === SYMBOL && cfg.tf === currentTf) await renderIndicator(cfg);
+        }
+        rebuildMarkers();
+        refreshIndPanel(list);
+      }
+      function refreshIndPanel(list) {
+        const el = $('ind-active-list');
+        if (!el) return;
+        el.innerHTML = (!list || list.length === 0)
+          ? '<span style="color:#787b86;font-size:11px">None active</span>'
+          : list.map(c => `<div class="ind-row"><span class="ind-row-name">${c.name}</span><span class="ind-row-meta">${c.tf}</span><button class="ind-remove-btn" data-id="${c.id}">&#10005;</button></div>`).join('');
+      }
+      async function initIndPanel() {
+        const r = await fetch('/api/indicators/available');
+        availableInds = r.ok ? await r.json() : [];
+        const sel = $('ind-name-select');
+        if (sel) sel.innerHTML = availableInds.map(n => `<option value="${n}">${n}</option>`).join('');
+        refreshIndPanel([]);
+      }
+      /* ── Indicator panel events ──────────────────────────────────── */
+      $('ind-toggle').addEventListener('click', () => {
+        const open = $('ind-panel').classList.toggle('open');
+        $('ind-toggle').classList.toggle('active', open);
+        if (open) { $('bt-panel').classList.remove('open'); $('bt-toggle').classList.remove('active'); }
+      });
+
+      /* ── Backtest panel ──────────────────────────────────────────── */
+      async function initBtPanel() {
+        const r = await fetch('/api/backtest/strategies');
+        const strats = r.ok ? await r.json() : [];
+        const sel = $('bt-strategy-select');
+        if (sel) sel.innerHTML = strats.sort().map(n => `<option value="${n}">${n}</option>`).join('');
+      }
+      $('bt-toggle').addEventListener('click', () => {
+        const open = $('bt-panel').classList.toggle('open');
+        $('bt-toggle').classList.toggle('active', open);
+        if (open) { $('ind-panel').classList.remove('open'); $('ind-toggle').classList.remove('active'); }
+      });
+      $('bt-run-btn').addEventListener('click', async () => {
+        const strategy = $('bt-strategy-select').value;
+        if (!strategy || !currentTf) return;
+        const btn = $('bt-run-btn');
+        btn.disabled = true; btn.textContent = 'Running…';
+        const capital = parseFloat($('bt-capital').value) || 10000;
+        const commission = parseFloat($('bt-commission').value) / 100 || 0.001;
+        try {
+          const res = await fetch('/api/backtest/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              strategy, symbol: SYMBOL, tf: currentTf,
+              params: { initialCapital: capital, commission }
+            }),
+          });
+          if (!res.ok) {
+            $('bt-result').innerHTML = `<span style="color:#ef5350">${await res.text()}</span>`;
+            return;
+          }
+          const s = await res.json();
+          const pct = v => `<span class="${v >= 0 ? 'bt-pos' : 'bt-neg'}">${v >= 0 ? '+' : ''}${v}%</span>`;
+          const num = v => `<span class="${v >= 0 ? 'bt-pos' : 'bt-neg'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}</span>`;
+          $('bt-result').innerHTML = `
+            <div class="bt-stat-grid">
+              <div class="bt-stat"><span class="bt-stat-label">Total Return</span><span class="bt-stat-value">${pct(s.totalReturn)}</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">CAGR</span><span class="bt-stat-value">${pct(s.cagr)}</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Max Drawdown</span><span class="bt-stat-value"><span class="bt-neg">-${s.maxDrawdown}%</span></span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Sharpe</span><span class="bt-stat-value">${num(s.sharpeRatio)}</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Win Rate</span><span class="bt-stat-value">${s.winRate}%</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Trades</span><span class="bt-stat-value">${s.totalTrades}</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Avg Win</span><span class="bt-stat-value bt-pos">+${s.avgWin}%</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Avg Loss</span><span class="bt-stat-value bt-neg">-${s.avgLoss}%</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">Profit Factor</span><span class="bt-stat-value">${s.profitFactor}</span></div>
+              <div class="bt-stat"><span class="bt-stat-label">W / L</span><span class="bt-stat-value">${s.winningTrades} / ${s.losingTrades}</span></div>
+            </div>
+            <div class="bt-trades-title">Last 20 Trades</div>
+            ${(s.trades || []).slice(-20).reverse().map(t => {
+            const d = new Date(t.entryTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+            const cls = t.pnl >= 0 ? 'bt-pos' : 'bt-neg';
+            return `<div class="bt-trade-row">
+                <span class="bt-trade-dir ${t.direction === 'long' ? 'bt-pos' : 'bt-neg'}">${t.direction === 'long' ? '▲' : '▼'}</span>
+                <span class="bt-trade-date">${d}</span>
+                <span class="bt-trade-pnl ${cls}">${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}%</span>
+              </div>`;
+          }).join('')}
+          `;
+        } finally {
+          btn.disabled = false; btn.textContent = 'Run';
+        }
+      });
+
+      $('ind-add-btn').addEventListener('click', async () => {
+        const name = $('ind-name-select').value;
+        if (!name || !currentTf) return;
+        const btn = $('ind-add-btn');
+        btn.disabled = true;
+        btn.textContent = 'Computing…';
+        try {
+          const res = await fetch('/api/indicators', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, symbol: SYMBOL, tf: currentTf, params: {} }),
+          });
+          if (!res.ok) {
+            const msg = await res.text();
+            $('ind-active-list').innerHTML = `<span style="color:#ef5350;font-size:11px">Error: ${msg}</span>`;
+            return;
+          }
+          await renderAllIndicators();
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Add';
+        }
+      });
+      $('ind-panel').addEventListener('click', async e => {
+        const btn = e.target.closest('.ind-remove-btn');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        clearIndSeries(id);
+        rebuildMarkers();
+        await fetch(`/api/indicators?id=${id}`, { method: 'DELETE' });
+        const r = await fetch('/api/indicators');
+        refreshIndPanel(r.ok ? await r.json() : []);
+      });
+
+      /* ── TF buttons ─────────────────────────────────────────────── */
+      $('tf-group').addEventListener('click', e => {
+        const btn = e.target.closest('.tf-btn');
+        if (!btn || btn.disabled) return;
+        switchTf(btn.dataset.tf);
+      });
+
+      /* ── Mode buttons ───────────────────────────────────────────── */
+      $('mode-group').addEventListener('click', e => {
+        const btn = e.target.closest('.mode-btn');
+        if (!btn || btn.classList.contains('active')) return;
+        switchMode(btn.dataset.mode);
+      });
+
+      /* ── boot ───────────────────────────────────────────────────── */
+      const avRes = await fetch(`/api/available?symbol=${encodeURIComponent(SYMBOL)}`);
+      const avTfs = avRes.ok ? await avRes.json() : [];
+
+      document.querySelectorAll('.tf-btn').forEach(b => {
+        b.disabled = !avTfs.includes(b.dataset.tf);
+      });
+
+      const defaultTf = avTfs.includes('1Hour') ? '1Hour' : avTfs[0];
+      if (defaultTf) await switchTf(defaultTf);
+      await initIndPanel();
+      await initBtPanel();
+
+      /* ── SSE live price feed ────────────────────────────────────── */
+      const es = new EventSource('/api/live');
+      es.onmessage = e => {
+        const tick = JSON.parse(e.data);
+        if (tick.symbol !== SYMBOL || !currentTf || tick.tf !== currentTf) return;
+
+        // Server sends the full in-progress raw bar OHLCV.
+        const rawBar = { time: tick.time, open: tick.open, high: tick.high, low: tick.low, close: tick.close };
+
+        // When a new period starts, the just-completed live HA bar becomes
+        // the new prev for the next period's computation.
+        const isNewPeriod = !liveBar || liveBar.time !== rawBar.time;
+        if (isNewPeriod && liveHABar) {
+          lastHABar = liveHABar;
+        }
+        liveBar = rawBar;
+
+        let displayBar;
+        if (currentMode === 'ha' && lastHABar) {
+          const haClose = (rawBar.open + rawBar.high + rawBar.low + rawBar.close) / 4;
+          const haOpen = (lastHABar.open + lastHABar.close) / 2;
+          const haHigh = Math.max(rawBar.high, haOpen, haClose);
+          const haLow = Math.min(rawBar.low, haOpen, haClose);
+          liveHABar = { time: rawBar.time, open: haOpen, high: haHigh, low: haLow, close: haClose };
+          displayBar = liveHABar;
+        } else {
+          liveHABar = null;
+          displayBar = rawBar;
+        }
+
+        $('live-price').textContent = fmt(tick.price);
+        try {
+          candles.update(displayBar);
+          if (tick.volume > 0) {
+            volume.update({
+              time: rawBar.time,
+              value: tick.volume,
+              color: rawBar.close >= rawBar.open ? 'rgba(38,166,154,0.4)' : 'rgba(239,83,80,0.4)',
+            });
+          }
+        } catch (err) {
+          // LightweightCharts rejects updates with out-of-order times.
+          // Swallow silently — the price label above is already updated.
+        }
+      };
+      es.onerror = () => $('live-price').textContent = '—';
+    })();
+  </script>
+</body>
+
+</html>
