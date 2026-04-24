@@ -5,6 +5,7 @@ package backtest
 
 import (
 	"alpaca-bot/src/data"
+	"alpaca-bot/src/indicator"
 	"math"
 	"time"
 )
@@ -29,6 +30,18 @@ const (
 	ExitShort  Signal = -2
 )
 
+// Order is what a Strategy returns each bar.  It extends a raw Signal with
+// optional risk-management fields:
+//
+//	StopPrice — protective stop. 0 = no stop (exit only on opposite signal).
+//	SizeFrac  — fraction of equity to allocate. 0 → 1.0 (all-in).
+//	            Clamped to [0, 1]; leverage is not supported.
+type Order struct {
+	Signal    Signal
+	StopPrice float64
+	SizeFrac  float64
+}
+
 // Trade records a completed round-trip.
 type Trade struct {
 	EntryTime  time.Time `json:"entryTime"`
@@ -36,22 +49,24 @@ type Trade struct {
 	Direction  string    `json:"direction"` // "long" | "short"
 	EntryPrice float64   `json:"entryPrice"`
 	ExitPrice  float64   `json:"exitPrice"`
+	SizeFrac   float64   `json:"sizeFrac"`
 	PnL        float64   `json:"pnl"`
 	PnLPct     float64   `json:"pnlPct"`
+	ExitReason string    `json:"exitReason"` // "signal" | "stop" | "end"
 }
 
 // Stats summarises a completed backtest.
 type Stats struct {
-	TotalReturn   float64       `json:"totalReturn"` // % total equity change
-	CAGR          float64       `json:"cagr"`        // annualised return %
-	MaxDrawdown   float64       `json:"maxDrawdown"` // worst peak-to-trough %
-	SharpeRatio   float64       `json:"sharpeRatio"` // annualised Sharpe (0% rf)
-	WinRate       float64       `json:"winRate"`     // fraction of winning trades
+	TotalReturn   float64       `json:"totalReturn"`
+	CAGR          float64       `json:"cagr"`
+	MaxDrawdown   float64       `json:"maxDrawdown"`
+	SharpeRatio   float64       `json:"sharpeRatio"`
+	WinRate       float64       `json:"winRate"`
 	TotalTrades   int           `json:"totalTrades"`
 	WinningTrades int           `json:"winningTrades"`
 	LosingTrades  int           `json:"losingTrades"`
-	AvgWin        float64       `json:"avgWin"`  // avg winning trade %
-	AvgLoss       float64       `json:"avgLoss"` // avg losing trade %
+	AvgWin        float64       `json:"avgWin"`
+	AvgLoss       float64       `json:"avgLoss"`
 	ProfitFactor  float64       `json:"profitFactor"`
 	Trades        []Trade       `json:"trades"`
 	EquityCurve   []EquityPoint `json:"equityCurve"`
@@ -59,24 +74,24 @@ type Stats struct {
 
 // EquityPoint is a single data point on the equity curve.
 type EquityPoint struct {
-	Time   int64   `json:"time"`   // Unix seconds
-	Equity float64 `json:"equity"` // absolute value
+	Time   int64   `json:"time"`
+	Equity float64 `json:"equity"`
 }
 
 // Strategy is the interface each trading strategy must implement.
-// Next is called once per bar (in chronological order).
-// It receives the bar and may return a Signal.
+// Next is called once per bar (chronological order) and returns an Order.
 type Strategy interface {
 	Name() string
-	Next(bar data.Bar) Signal
+	Next(bar data.Bar) Order
 	Reset()
 }
 
 // Config holds engine parameters.
 type Config struct {
-	InitialCapital float64 // default 10 000
+	InitialCapital float64
 	Commission     float64 // per-trade fraction, e.g. 0.001 = 0.1%
 	Slippage       float64 // per-trade fraction
+	FillOnHA       bool    // fill at HA open (matches TradingView HA chart)
 }
 
 func defaultConfig() Config {
@@ -91,10 +106,11 @@ func Run(strategy Strategy, bars []data.Bar, cfg *Config) Stats {
 	}
 	strategy.Reset()
 
-	capital := cfg.InitialCapital
-	equity := capital
+	equity := cfg.InitialCapital
 	pos := Flat
 	entryPrice := 0.0
+	stopPrice := 0.0
+	posFrac := 0.0
 	var entryTime time.Time
 	entryDir := ""
 
@@ -106,55 +122,126 @@ func Run(strategy Strategy, bars []data.Bar, cfg *Config) Stats {
 	var returns []float64
 	prevEquity := equity
 
-	for _, bar := range bars {
-		sig := strategy.Next(bar)
+	// Orders are computed at previous bar close and executed at this bar open
+	// (TradingView semantics).
+	pendingOrder := Order{Signal: Hold}
 
-		// Close existing position if signal reverses or exits
-		if pos == Long && (sig == ExitLong || sig == EnterShort) {
-			exit := bar.Close * (1 - cfg.Slippage)
-			cost := exit * cfg.Commission
-			pnl := (exit - entryPrice - cost) / entryPrice * 100
-			trades = append(trades, Trade{
-				EntryTime: entryTime, ExitTime: bar.Time,
-				Direction: entryDir, EntryPrice: entryPrice, ExitPrice: exit,
-				PnL: pnl, PnLPct: pnl,
-			})
-			equity *= 1 + (exit-entryPrice-cost)/entryPrice
-			pos = Flat
-		} else if pos == Short && (sig == ExitShort || sig == EnterLong) {
-			exit := bar.Close * (1 + cfg.Slippage)
-			cost := exit * cfg.Commission
-			pnl := (entryPrice - exit - cost) / entryPrice * 100
-			trades = append(trades, Trade{
-				EntryTime: entryTime, ExitTime: bar.Time,
-				Direction: entryDir, EntryPrice: entryPrice, ExitPrice: exit,
-				PnL: pnl, PnLPct: pnl,
-			})
-			equity *= 1 + (entryPrice-exit-cost)/entryPrice
-			pos = Flat
+	var ha *indicator.HeikinAshi
+	if cfg.FillOnHA {
+		ha = indicator.NewHeikinAshi(nil)
+	}
+
+	// closePosition records a completed trade at exitPx.
+	closePosition := func(exitPx float64, exitTime time.Time, reason string) {
+		if pos == Flat {
+			return
+		}
+		var effExit, pnlPct float64
+		if pos == Long {
+			effExit = exitPx * (1 - cfg.Slippage)
+			cost := effExit * cfg.Commission
+			pnlPct = posFrac * (effExit - entryPrice - cost) / entryPrice * 100
+			equity *= 1 + posFrac*(effExit-entryPrice-cost)/entryPrice
+		} else { // Short
+			effExit = exitPx * (1 + cfg.Slippage)
+			cost := effExit * cfg.Commission
+			pnlPct = posFrac * (entryPrice - effExit - cost) / entryPrice * 100
+			equity *= 1 + posFrac*(entryPrice-effExit-cost)/entryPrice
+		}
+		trades = append(trades, Trade{
+			EntryTime:  entryTime,
+			ExitTime:   exitTime,
+			Direction:  entryDir,
+			EntryPrice: entryPrice,
+			ExitPrice:  effExit,
+			SizeFrac:   posFrac,
+			PnL:        pnlPct,
+			PnLPct:     pnlPct,
+			ExitReason: reason,
+		})
+		pos = Flat
+		posFrac = 0
+		stopPrice = 0
+	}
+
+	for _, bar := range bars {
+		var haOpen float64
+		if ha != nil {
+			pair := ha.Compute(bar)
+			haOpen = pair.HA.Open
 		}
 
-		// Open new position
-		if pos == Flat {
-			if sig == EnterLong {
-				entryPrice = bar.Close * (1 + cfg.Slippage)
-				entryTime = bar.Time
-				entryDir = "long"
-				pos = Long
-			} else if sig == EnterShort {
-				entryPrice = bar.Close * (1 - cfg.Slippage)
-				entryTime = bar.Time
-				entryDir = "short"
-				pos = Short
+		// ── Execute previous bar's pending order at this bar's open ─────
+		if pendingOrder.Signal != Hold {
+			execPrice := bar.Open
+			if ha != nil {
+				execPrice = haOpen
+			}
+			sig := pendingOrder.Signal
+			reqStop := pendingOrder.StopPrice
+			reqSize := pendingOrder.SizeFrac
+			pendingOrder = Order{Signal: Hold}
+
+			// Close opposite position first
+			if pos == Long && (sig == ExitLong || sig == EnterShort) {
+				closePosition(execPrice, bar.Time, "signal")
+			} else if pos == Short && (sig == ExitShort || sig == EnterLong) {
+				closePosition(execPrice, bar.Time, "signal")
+			}
+
+			// Open new position
+			if pos == Flat {
+				frac := reqSize
+				if frac <= 0 {
+					frac = 1.0
+				}
+				if frac > 1.0 {
+					frac = 1.0
+				}
+				if sig == EnterLong {
+					entryPrice = execPrice * (1 + cfg.Slippage)
+					entryTime = bar.Time
+					entryDir = "long"
+					pos = Long
+					posFrac = frac
+					stopPrice = reqStop
+				} else if sig == EnterShort {
+					entryPrice = execPrice * (1 - cfg.Slippage)
+					entryTime = bar.Time
+					entryDir = "short"
+					pos = Short
+					posFrac = frac
+					stopPrice = reqStop
+				}
 			}
 		}
 
-		// Mark-to-market equity
+		// ── Intrabar stop-loss check ────────────────────────────────────
+		// Stops fill at stop price, unless the bar gapped through the stop
+		// (in which case we fill at bar.Open — conservative).
+		if pos == Long && stopPrice > 0 && bar.Low <= stopPrice {
+			fill := stopPrice
+			if bar.Open < stopPrice {
+				fill = bar.Open
+			}
+			closePosition(fill, bar.Time, "stop")
+		} else if pos == Short && stopPrice > 0 && bar.High >= stopPrice {
+			fill := stopPrice
+			if bar.Open > stopPrice {
+				fill = bar.Open
+			}
+			closePosition(fill, bar.Time, "stop")
+		}
+
+		// ── Ask strategy for next order (fills next bar open) ───────────
+		pendingOrder = strategy.Next(bar)
+
+		// ── Mark-to-market equity ───────────────────────────────────────
 		mtmEquity := equity
 		if pos == Long {
-			mtmEquity = equity * (bar.Close / entryPrice)
+			mtmEquity = equity * (1 + posFrac*(bar.Close-entryPrice)/entryPrice)
 		} else if pos == Short {
-			mtmEquity = equity * (2 - bar.Close/entryPrice)
+			mtmEquity = equity * (1 + posFrac*(entryPrice-bar.Close)/entryPrice)
 		}
 
 		if mtmEquity > peakEquity {
@@ -174,29 +261,13 @@ func Run(strategy Strategy, bars []data.Bar, cfg *Config) Stats {
 		})
 	}
 
-	// Close any open position at last bar close
+	// Close open position at last bar close
 	if pos != Flat && len(bars) > 0 {
 		last := bars[len(bars)-1]
-		var exit, pnl float64
-		if pos == Long {
-			exit = last.Close * (1 - cfg.Slippage)
-			cost := exit * cfg.Commission
-			pnl = (exit - entryPrice - cost) / entryPrice * 100
-			equity *= 1 + (exit-entryPrice-cost)/entryPrice
-		} else {
-			exit = last.Close * (1 + cfg.Slippage)
-			cost := exit * cfg.Commission
-			pnl = (entryPrice - exit - cost) / entryPrice * 100
-			equity *= 1 + (entryPrice-exit-cost)/entryPrice
-		}
-		trades = append(trades, Trade{
-			EntryTime: entryTime, ExitTime: last.Time,
-			Direction: entryDir, EntryPrice: entryPrice, ExitPrice: last.Close,
-			PnL: pnl, PnLPct: pnl,
-		})
+		closePosition(last.Close, last.Time, "end")
 	}
 
-	// ── Summary stats ─────────────────────────────────────────────────────
+	// ── Summary stats ───────────────────────────────────────────────────
 	totalReturn := (equity - cfg.InitialCapital) / cfg.InitialCapital * 100
 
 	var years float64
@@ -205,17 +276,16 @@ func Run(strategy Strategy, bars []data.Bar, cfg *Config) Stats {
 		years = dur.Hours() / 8760
 	}
 	cagr := 0.0
-	if years > 0 {
+	if years > 0 && equity > 0 {
 		cagr = (math.Pow(equity/cfg.InitialCapital, 1/years) - 1) * 100
 	}
 
-	// Sharpe: mean daily return / stddev, annualised by sqrt(252)
 	sharpe := 0.0
 	if len(returns) > 1 {
-		mean := mean(returns)
-		std := stddev(returns, mean)
+		m := mean(returns)
+		std := stddev(returns, m)
 		if std > 0 {
-			sharpe = mean / std * math.Sqrt(252)
+			sharpe = m / std * math.Sqrt(252)
 		}
 	}
 

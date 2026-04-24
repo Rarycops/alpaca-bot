@@ -488,10 +488,17 @@ func backtestStrategiesHandler() http.HandlerFunc {
 func backtestRunHandler(store *data.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Strategy string                 `json:"strategy"`
-			Symbol   string                 `json:"symbol"`
-			TF       string                 `json:"tf"`
-			Params   map[string]interface{} `json:"params"`
+			Strategy  string                 `json:"strategy"`
+			Symbol    string                 `json:"symbol"`
+			TF        string                 `json:"tf"`
+			Params    map[string]interface{} `json:"params"`
+			StartDate string                 `json:"startDate"` // "YYYY-MM-DD", optional
+			EndDate   string                 `json:"endDate"`   // "YYYY-MM-DD", optional
+			// Engine config
+			Capital    float64 `json:"capital"`    // initial capital, default 10000
+			Commission float64 `json:"commission"` // fraction, e.g. 0.001
+			Slippage   float64 `json:"slippage"`   // fraction, e.g. 0.0005
+			FillOnHA   bool    `json:"fillOnHA"`   // fill at HA open prices
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
@@ -506,12 +513,56 @@ func backtestRunHandler(store *data.Store) http.HandlerFunc {
 			http.Error(w, "no data for symbol/tf", http.StatusNotFound)
 			return
 		}
+		// Filter bars to the requested date range.
+		const dateFmt = "2006-01-02"
+		if req.StartDate != "" {
+			if t, err := time.Parse(dateFmt, req.StartDate); err == nil {
+				filtered := bars[:0]
+				for _, b := range bars {
+					if !b.Time.Before(t) {
+						filtered = append(filtered, b)
+					}
+				}
+				bars = filtered
+			}
+		}
+		if req.EndDate != "" {
+			if t, err := time.Parse(dateFmt, req.EndDate); err == nil {
+				end := t.Add(24 * time.Hour) // inclusive of the end day
+				filtered := bars[:0]
+				for _, b := range bars {
+					if b.Time.Before(end) {
+						filtered = append(filtered, b)
+					}
+				}
+				bars = filtered
+			}
+		}
+		if len(bars) == 0 {
+			http.Error(w, "no bars in selected date range", http.StatusBadRequest)
+			return
+		}
 		strat, ok := backtest.CreateStrategy(req.Strategy, req.Params)
 		if !ok {
 			http.Error(w, "unknown strategy: "+req.Strategy, http.StatusBadRequest)
 			return
 		}
-		stats := backtest.Run(strat, bars, nil)
+		cfg := &backtest.Config{
+			InitialCapital: 10000,
+			Commission:     0.001,
+			Slippage:       0.0005,
+			FillOnHA:       req.FillOnHA,
+		}
+		if req.Capital > 0 {
+			cfg.InitialCapital = req.Capital
+		}
+		if req.Commission > 0 {
+			cfg.Commission = req.Commission
+		}
+		if req.Slippage >= 0 {
+			cfg.Slippage = req.Slippage
+		}
+		stats := backtest.Run(strat, bars, cfg)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(stats)
 	}

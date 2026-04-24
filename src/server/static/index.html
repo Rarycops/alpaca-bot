@@ -282,7 +282,7 @@
       position: absolute;
       top: 44px;
       right: 16px;
-      width: 240px;
+      width: min(720px, calc(100vw - 32px));
       background: #1e222d;
       border: 1px solid #2a2e39;
       border-top: none;
@@ -394,6 +394,54 @@
     .bt-trade-pnl {
       font-weight: 700;
     }
+
+    .bt-table-wrap {
+      overflow-x: auto;
+      margin-top: 4px;
+    }
+
+    .bt-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+    }
+
+    .bt-table th {
+      font-size: 9px;
+      color: #787b86;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      padding: 3px 6px;
+      border-bottom: 1px solid #2a2e39;
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    .bt-table th:first-child,
+    .bt-table th:nth-child(2),
+    .bt-table th:nth-child(3),
+    .bt-table th:nth-child(5) {
+      text-align: left;
+    }
+
+    .bt-table td {
+      padding: 3px 6px;
+      border-bottom: 1px solid #1a1e2a;
+      white-space: nowrap;
+      text-align: right;
+      color: #d1d4dc;
+    }
+
+    .bt-table td:first-child,
+    .bt-table td:nth-child(2),
+    .bt-table td:nth-child(3),
+    .bt-table td:nth-child(5) {
+      text-align: left;
+    }
+
+    .bt-table tbody tr:hover td {
+      background: #252a36;
+    }
   </style>
 </head>
 
@@ -451,6 +499,14 @@
       <select id="bt-strategy-select" class="ind-select"></select>
     </div>
     <div class="bt-row">
+      <label class="bt-label">From</label>
+      <input id="bt-start" type="date" class="bt-input" />
+    </div>
+    <div class="bt-row">
+      <label class="bt-label">To</label>
+      <input id="bt-end" type="date" class="bt-input" />
+    </div>
+    <div class="bt-row">
       <label class="bt-label">Capital ($)</label>
       <input id="bt-capital" type="number" value="10000" min="100" class="bt-input" />
     </div>
@@ -458,6 +514,16 @@
       <label class="bt-label">Commission (%)</label>
       <input id="bt-commission" type="number" value="0.1" min="0" step="0.01" class="bt-input" />
     </div>
+    <div class="bt-row">
+      <label class="bt-label">Slippage (%)</label>
+      <input id="bt-slippage" type="number" value="0.05" min="0" step="0.01" class="bt-input" />
+    </div>
+    <div class="bt-row">
+      <label class="bt-label">Fill on HA</label>
+      <input id="bt-fillha" type="checkbox" title="Fill at Heikin-Ashi open prices (matches TradingView HA chart)" />
+      <span style="font-size:9px;color:#787b86;margin-left:4px">Match TV HA chart</span>
+    </div>
+    <div id="bt-strat-params" style="border-top:1px solid #2a2e39;margin-top:8px;padding-top:6px"></div>
     <button id="bt-run-btn" class="ind-add-button" style="width:100%;margin-top:8px">Run</button>
     <div id="bt-result"></div>
   </div>
@@ -673,11 +739,62 @@
       });
 
       /* ── Backtest panel ──────────────────────────────────────────── */
+      // Strategy parameter definitions for the UI.
+      const stratParamDefs = {
+        supertrend: [
+          { key: 'period', label: 'ATR Period', type: 'int', default: 10, min: 1, max: 100 },
+          { key: 'multiplier', label: 'Multiplier', type: 'float', default: 3.0, min: 0.1, max: 20, step: 0.1 },
+          { key: 'useWilder', label: 'Wilder ATR (RMA)', type: 'bool', default: false },
+          { key: 'maLen', label: 'EMA Filter', type: 'int', default: 0, min: 0, max: 500 },
+          { key: 'cooldown', label: 'Loss Cooldown (bars)', type: 'int', default: 0, min: 0, max: 100 },
+        ],
+      };
+
+      function renderStratParams(strategy) {
+        const container = $('bt-strat-params');
+        const defs = stratParamDefs[strategy] || [];
+        if (!defs.length) {
+          container.innerHTML = '';
+          return;
+        }
+        container.innerHTML = '<div style="font-size:9px;color:#787b86;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">Strategy Params</div>' +
+          defs.map(d => {
+            if (d.type === 'bool') {
+              return `<div class="bt-row"><label class="bt-label">${d.label}</label><input id="sp-${d.key}" type="checkbox" ${d.default ? 'checked' : ''}/></div>`;
+            }
+            const step = d.step || (d.type === 'float' ? 0.1 : 1);
+            return `<div class="bt-row"><label class="bt-label">${d.label}</label><input id="sp-${d.key}" type="number" value="${d.default}" min="${d.min}" max="${d.max}" step="${step}" class="bt-input"/></div>`;
+          }).join('');
+      }
+
+      function collectStratParams(strategy) {
+        const defs = stratParamDefs[strategy] || [];
+        const params = {};
+        for (const d of defs) {
+          const el = document.getElementById('sp-' + d.key);
+          if (!el) continue;
+          if (d.type === 'bool') params[d.key] = el.checked;
+          else if (d.type === 'int') params[d.key] = parseInt(el.value) || d.default;
+          else params[d.key] = parseFloat(el.value) || d.default;
+        }
+        return params;
+      }
+
       async function initBtPanel() {
         const r = await fetch('/api/backtest/strategies');
         const strats = r.ok ? await r.json() : [];
         const sel = $('bt-strategy-select');
-        if (sel) sel.innerHTML = strats.sort().map(n => `<option value="${n}">${n}</option>`).join('');
+        if (sel) {
+          sel.innerHTML = strats.sort().map(n => `<option value="${n}">${n}</option>`).join('');
+          sel.addEventListener('change', () => renderStratParams(sel.value));
+          renderStratParams(sel.value);
+        }
+        // Default date range: 1 year ago → today
+        const toISO = d => d.toISOString().slice(0, 10);
+        const today = new Date();
+        const yearAgo = new Date(today); yearAgo.setFullYear(today.getFullYear() - 1);
+        $('bt-start').value = toISO(yearAgo);
+        $('bt-end').value = toISO(today);
       }
       $('bt-toggle').addEventListener('click', () => {
         const open = $('bt-panel').classList.toggle('open');
@@ -691,13 +808,19 @@
         btn.disabled = true; btn.textContent = 'Running…';
         const capital = parseFloat($('bt-capital').value) || 10000;
         const commission = parseFloat($('bt-commission').value) / 100 || 0.001;
+        const slippage = parseFloat($('bt-slippage').value) / 100 || 0;
+        const fillOnHA = $('bt-fillha').checked;
+        const stratParams = collectStratParams(strategy);
         try {
           const res = await fetch('/api/backtest/run', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               strategy, symbol: SYMBOL, tf: currentTf,
-              params: { initialCapital: capital, commission }
+              startDate: $('bt-start').value || undefined,
+              endDate: $('bt-end').value || undefined,
+              capital, commission, slippage, fillOnHA,
+              params: stratParams,
             }),
           });
           if (!res.ok) {
@@ -720,17 +843,46 @@
               <div class="bt-stat"><span class="bt-stat-label">Profit Factor</span><span class="bt-stat-value">${s.profitFactor}</span></div>
               <div class="bt-stat"><span class="bt-stat-label">W / L</span><span class="bt-stat-value">${s.winningTrades} / ${s.losingTrades}</span></div>
             </div>
-            <div class="bt-trades-title">Last 20 Trades</div>
-            ${(s.trades || []).slice(-20).reverse().map(t => {
-            const d = new Date(t.entryTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
-            const cls = t.pnl >= 0 ? 'bt-pos' : 'bt-neg';
-            return `<div class="bt-trade-row">
-                <span class="bt-trade-dir ${t.direction === 'long' ? 'bt-pos' : 'bt-neg'}">${t.direction === 'long' ? '▲' : '▼'}</span>
-                <span class="bt-trade-date">${d}</span>
-                <span class="bt-trade-pnl ${cls}">${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}%</span>
-              </div>`;
-          }).join('')}
+            <div class="bt-trades-title">All Trades (${(s.trades || []).length})</div>
+            <div class="bt-table-wrap"><table class="bt-table">
+              <thead><tr>
+                <th>#</th><th>Dir</th>
+                <th>Entry Date (UTC)</th><th>Entry $</th>
+                <th>Exit Date (UTC)</th><th>Exit $</th>
+                <th>PnL%</th><th>Cumul%</th>
+              </tr></thead>
+              <tbody id="bt-tbody"></tbody>
+            </table></div>
           `;
+          // Build rows outside the template to avoid escaping issues
+          (function buildRows() {
+            let equity = 1.0;
+            const fmtD = ts => {
+              const d = new Date(ts); // ts is RFC3339 string
+              return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit', timeZone: 'UTC' })
+                + ' ' + String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+            };
+            const fmtP = p => p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const tbody = document.getElementById('bt-tbody');
+            (s.trades || []).forEach((t, i) => {
+              equity *= 1 + t.pnl / 100;
+              const cum = (equity - 1) * 100;
+              const tr = document.createElement('tr');
+              const pCls = t.pnl >= 0 ? 'bt-pos' : 'bt-neg';
+              const cCls = cum >= 0 ? 'bt-pos' : 'bt-neg';
+              const dirCls = t.direction === 'long' ? 'bt-pos' : 'bt-neg';
+              tr.innerHTML =
+                `<td>${i + 1}</td>`
+                + `<td class="${dirCls}">${t.direction === 'long' ? '▲' : '▼'}</td>`
+                + `<td>${fmtD(t.entryTime)}</td>`
+                + `<td>${fmtP(t.entryPrice)}</td>`
+                + `<td>${fmtD(t.exitTime)}</td>`
+                + `<td>${fmtP(t.exitPrice)}</td>`
+                + `<td class="${pCls}">${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}%</td>`
+                + `<td class="${cCls}">${cum >= 0 ? '+' : ''}${cum.toFixed(2)}%</td>`;
+              tbody.appendChild(tr);
+            });
+          })();
         } finally {
           btn.disabled = false; btn.textContent = 'Run';
         }

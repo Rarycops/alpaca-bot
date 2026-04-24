@@ -34,6 +34,6 @@ var _ Strategy = (*noopStrategy)(nil)
 
 type noopStrategy struct{}
 
-func (s *noopStrategy) Name() string           { return "" }
-func (s *noopStrategy) Reset()                 {}
-func (s *noopStrategy) Next(_ data.Bar) Signal { return Hold }
+func (s *noopStrategy) Name() string          { return "" }
+func (s *noopStrategy) Reset()                {}
+func (s *noopStrategy) Next(_ data.Bar) Order { return Order{Signal: Hold} }

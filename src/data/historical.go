@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -68,9 +69,15 @@ func FetchCryptoBars(
 
 	result := make(map[string][]Bar, len(raw))
 	for sym, bars := range raw {
-		out := make([]Bar, len(bars))
-		for i, b := range bars {
-			out[i] = Bar{
+		out := make([]Bar, 0, len(bars))
+		seen := make(map[int64]bool, len(bars))
+		for _, b := range bars {
+			ts := b.Timestamp.Unix()
+			if seen[ts] {
+				continue
+			}
+			seen[ts] = true
+			out = append(out, Bar{
 				Symbol: sym,
 				Time:   b.Timestamp,
 				Open:   b.Open,
@@ -80,8 +87,10 @@ func FetchCryptoBars(
 				Volume: b.Volume,
 				VWAP:   b.VWAP,
 				Trades: int(b.TradeCount),
-			}
+			})
 		}
+		// Guarantee ascending order regardless of API pagination order.
+		sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 		result[sym] = out
 	}
 	return result, nil
@@ -142,6 +151,64 @@ var tfBarDurations = map[string]time.Duration{
 	"4Hour": 4 * time.Hour,
 	"1Day":  24 * time.Hour,
 	"1Week": 7 * 24 * time.Hour,
+}
+
+// FetchStockBars retrieves historical bars for one or more stock symbols from
+// Alpaca's v2 market data API.  Credentials are required (set ALPCA_API_KEY_ID
+// and ALPCA_API_SECRET_KEY).  Use feed "iex" for free-tier access or "sip" for
+// full consolidated feed (requires subscription).
+//
+// Bars are returned sorted ascending by time and mapped by symbol.
+func FetchStockBars(
+	symbols []string,
+	start, end time.Time,
+	tf marketdata.TimeFrame,
+	feed marketdata.Feed,
+) (map[string][]Bar, error) {
+	client := marketdata.NewClient(marketdata.ClientOpts{
+		APIKey:    os.Getenv("ALPCA_API_KEY_ID"),
+		APISecret: os.Getenv("ALPCA_API_SECRET_KEY"),
+	})
+
+	req := marketdata.GetBarsRequest{
+		TimeFrame: tf,
+		Start:     start,
+		End:       end,
+		Feed:      feed,
+		Sort:      marketdata.SortAsc,
+	}
+
+	raw, err := client.GetMultiBars(symbols, req)
+	if err != nil {
+		return nil, fmt.Errorf("FetchStockBars: %w", err)
+	}
+
+	result := make(map[string][]Bar, len(raw))
+	for sym, bars := range raw {
+		out := make([]Bar, 0, len(bars))
+		seen := make(map[int64]bool, len(bars))
+		for _, b := range bars {
+			ts := b.Timestamp.Unix()
+			if seen[ts] {
+				continue
+			}
+			seen[ts] = true
+			out = append(out, Bar{
+				Symbol: sym,
+				Time:   b.Timestamp,
+				Open:   b.Open,
+				High:   b.High,
+				Low:    b.Low,
+				Close:  b.Close,
+				Volume: float64(b.Volume),
+				VWAP:   b.VWAP,
+				Trades: int(b.TradeCount),
+			})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+		result[sym] = out
+	}
+	return result, nil
 }
 
 // FetchCurrentBar returns the in-progress bar for the given symbol and

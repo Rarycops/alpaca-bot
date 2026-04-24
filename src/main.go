@@ -24,7 +24,7 @@ func main() {
 	end := time.Now().UTC()
 	start := end.AddDate(-2, 0, 0)
 
-	log.Printf("Fetching 1Hour bars for %v  [%s → %s]", symbols, start.Format("2006-01-02"), end.Format("2006-01-02"))
+	log.Printf("Fetching %s bars for %v  [%s → %s]", tfStr, symbols, start.Format("2006-01-02"), end.Format("2006-01-02"))
 
 	barsBySymbol, err := data.FetchCryptoBars(symbols, start, end, tf)
 	if err != nil {
